@@ -1,0 +1,288 @@
+
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// User Model
+// ============================================
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  userName  String
+  password  String
+  avatarUrl String?
+  role      String   @default("member") // member, admin
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Flat relationship
+  flatId String?
+  flat   Flat?   @relation("FlatMembers", fields: [flatId], references: [id], onDelete: SetNull)
+
+  // Flats owned by this user
+  ownedFlats Flat[] @relation("FlatOwner")
+
+  // Bills created by this user
+  createdBills Bill[]
+
+  // Bill splits assigned to this user
+  billSplits BillSplit[]
+
+  // Expenses created by this user
+  createdExpenses Expense[]
+
+  // Expense participants
+  expenseParticipants ExpenseParticipant[]
+
+  // Transactions
+  sentTransactions     Transaction[] @relation("TransactionFrom")
+  receivedTransactions Transaction[] @relation("TransactionTo")
+
+  // Notifications
+  notifications Notification[]
+
+  // Payments
+  payments Payment[]
+
+  @@map("users")
+}
+
+// ============================================
+// Flat Model
+// ============================================
+model Flat {
+  id            String   @id @default(cuid())
+  name          String
+  address       String?
+  joinCode      String   @unique
+  rent          Float    @default(0)
+  monthlyBudget Float    @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Owner relationship
+  ownerId String
+  owner   User   @relation("FlatOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+
+  // Members
+  members User[] @relation("FlatMembers")
+
+  // Bills
+  bills Bill[]
+
+  // Expenses
+  expenses Expense[]
+
+  // Transactions
+  transactions Transaction[]
+
+  // Budgets
+  budgets Budget[]
+
+  @@map("flats")
+}
+
+// ============================================
+// Bill Model
+// ============================================
+model Bill {
+  id          String    @id @default(cuid())
+  title       String
+  description String?
+  amount      Float
+  category    String    // utilities, rent, groceries, maintenance, internet, other
+  status      String    @default("pending") // pending, partial, paid
+  dueDate     DateTime?
+  imageUrl    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  // Flat relationship
+  flatId String
+  flat   Flat   @relation(fields: [flatId], references: [id], onDelete: Cascade)
+
+  // Creator
+  createdById String
+  createdBy   User   @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  // Bill splits
+  splits BillSplit[]
+
+  // Related transactions
+  transactions Transaction[]
+
+  @@map("bills")
+}
+
+// ============================================
+// Bill Split Model
+// ============================================
+model BillSplit {
+  id     String  @id @default(cuid())
+  amount Float
+  isPaid Boolean @default(false)
+  paidAt DateTime?
+
+  // Bill relationship
+  billId String
+  bill   Bill   @relation(fields: [billId], references: [id], onDelete: Cascade)
+
+  // User relationship
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([billId, userId])
+  @@map("bill_splits")
+}
+
+// ============================================
+// Expense Model (V2 Unified)
+// ============================================
+model Expense {
+  id          String   @id @default(cuid())
+  type        String   // shared, split
+  title       String
+  description String?
+  amount      Float
+  category    String
+  status      String   @default("pending") // pending, partial, settled
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Flat relationship
+  flatId String
+  flat   Flat   @relation(fields: [flatId], references: [id], onDelete: Cascade)
+
+  // Creator
+  createdById String
+  createdBy   User   @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  // Participants
+  participants ExpenseParticipant[]
+
+  @@map("expenses")
+}
+
+// ============================================
+// Expense Participant Model
+// ============================================
+model ExpenseParticipant {
+  id     String  @id @default(cuid())
+  share  Float
+  isPaid Boolean @default(false)
+  paidAt DateTime?
+
+  // Expense relationship
+  expenseId String
+  expense   Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+
+  // User relationship
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([expenseId, userId])
+  @@map("expense_participants")
+}
+
+// ============================================
+// Transaction Model
+// ============================================
+model Transaction {
+  id            String   @id @default(cuid())
+  amount        Float
+  type          String   // bill_payment, expense_payment, manual, adjustment
+  paymentMethod String?  // cash, upi, bank_transfer, card
+  note          String?
+  createdAt     DateTime @default(now())
+
+  // Flat relationship
+  flatId String
+  flat   Flat   @relation(fields: [flatId], references: [id], onDelete: Cascade)
+
+  // From user
+  fromUserId String
+  fromUser   User   @relation("TransactionFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+
+  // To user (optional - for P2P payments)
+  toUserId String?
+  toUser   User?   @relation("TransactionTo", fields: [toUserId], references: [id], onDelete: SetNull)
+
+  // Related bill (optional)
+  billId String?
+  bill   Bill?   @relation(fields: [billId], references: [id], onDelete: SetNull)
+
+  @@map("transactions")
+}
+
+// ============================================
+// Notification Model
+// ============================================
+model Notification {
+  id        String   @id @default(cuid())
+  type      String   // bill_created, bill_due, payment_received, reminder, system
+  title     String
+  message   String
+  data      Json?    // Additional data as JSON
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  // User relationship
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+// ============================================
+// Budget Model
+// ============================================
+model Budget {
+  id     String @id @default(cuid())
+  month  Int    // 1-12
+  year   Int    // e.g., 2024
+  amount Float  // Monthly budget amount
+  spent  Float  @default(0) // Amount spent
+
+  // Flat relationship
+  flatId String
+  flat   Flat   @relation(fields: [flatId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([flatId, month, year])
+  @@map("budgets")
+}
+
+// ============================================
+// Payment Model (V1 Legacy)
+// ============================================
+model Payment {
+  id            String   @id @default(cuid())
+  amount        Float
+  status        String   @default("pending") // pending, processing, completed, failed
+  paymentMethod String?
+  description   String?
+  processedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // User relationship
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
